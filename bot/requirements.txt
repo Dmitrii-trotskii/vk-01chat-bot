@@ -1,0 +1,4 @@
+# Зависимости проекта
+telegram
+vk_api
+requests
