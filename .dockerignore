@@ -1,0 +1,29 @@
+# Секреты. config.py оставляем: в нём настройки без ключей, без него бот не запустится.
+secrets/
+*.env
+config.local.py
+
+# Личные данные и выгрузки
+data/
+logs/
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+*.xlsx
+*.xls
+*.csv
+выгрузка-*
+выгрузка*
+
+# Мусор
+__pycache__/
+*.pyc
+*.pyo
+*.log
+.git/
+.github/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
