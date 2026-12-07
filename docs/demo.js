@@ -71,16 +71,301 @@
   var STOP = ("и в на с у к по за не а но что как это мне вы мы я хочу хотела хотелось "
     + "можно пожалуйста сколько стоит стоят цена цены стоимость записаться записать "
     + "запишите запиши подскажите скажите здравствуйте привет есть ли ваш ваши бы "
-    + "сегодня завтра сейчас время удобно сделать хотелось бы нужно").split(" ");
+    + "сегодня завтра сейчас время удобно сделать хотелось бы нужно "
+    + "после до около ближе утро утром утра днем день дня вечер вечером вечера ночь "
+    + "ночью пораньше попозже раньше позже раннее позднее выходных выходные выходной "
+    + "неделе неделя неделю следующей следующую этой понедельник вторник среда среду "
+    + "среды четверг пятница пятницу субботу суббота воскресенье воскресенья "
+    + "января февраля марта апреля мая июня июля августа сентября октября ноября декабря "
+    + "янв фев мар апр июн июл авг сен сент окт ноя дек час часа часов минут минуты").split(" ");
 
   function words(text) {
     return norm(text).split(" ").filter(function (word) {
-      return word.length > 1 && STOP.indexOf(word) === -1;
+      return word.length > 1 && STOP.indexOf(word) === -1 && !/^\d+$/.test(word);
     });
   }
 
   function overlaps(aFrom, aTo, bFrom, bTo) {
     return aFrom < bTo && bFrom < aTo;
+  }
+
+  /* ── Понимание даты и времени ──────────────────────────────── */
+
+  function startOfDay(day) {
+    return new Date(day.getFullYear(), day.getMonth(), day.getDate());
+  }
+
+  function addDays(day, count) {
+    return new Date(day.getFullYear(), day.getMonth(), day.getDate() + count);
+  }
+
+  function monthFromToken(token) {
+    if (/^январ/.test(token)) { return 0; }
+    if (/^феврал/.test(token)) { return 1; }
+    if (/^март/.test(token) || token === "мар") { return 2; }
+    if (/^апрел/.test(token) || token === "апр") { return 3; }
+    if (token === "май" || token === "мая" || token === "мае") { return 4; }
+    if (/^июн/.test(token)) { return 5; }
+    if (/^июл/.test(token)) { return 6; }
+    if (/^август/.test(token) || token === "авг") { return 7; }
+    if (/^сентябр/.test(token) || token === "сен" || token === "сент") { return 8; }
+    if (/^октябр/.test(token) || token === "окт") { return 9; }
+    if (/^ноябр/.test(token) || token === "ноя") { return 10; }
+    if (/^декабр/.test(token) || token === "дек") { return 11; }
+    return null;
+  }
+
+  function weekdayFromText(low) {
+    if (low.indexOf("понедельник") !== -1) { return 0; }
+    if (low.indexOf("вторник") !== -1) { return 1; }
+    if (low.indexOf("сред") !== -1) { return 2; }
+    if (low.indexOf("четверг") !== -1) { return 3; }
+    if (low.indexOf("пятниц") !== -1) { return 4; }
+    if (low.indexOf("суббот") !== -1) { return 5; }
+    if (low.indexOf("воскресен") !== -1) { return 6; }
+    return null;
+  }
+
+  function hourToMinutes(hour, minute) {
+    var h = hour;
+    var m = minute == null ? 0 : minute;
+    if (h >= 1 && h <= 7 && m === 0) { h += 12; }   // «в 3 часа» → 15:00
+    return h * 60 + m;
+  }
+
+  /* Разбирает фразу «завтра после 15:00», «в пятницу», «15 декабря» и т.п. */
+  function parseWhen(text) {
+    var raw = String(text || "").toLowerCase().replace(/ё/g, "е");
+    var low = norm(raw);
+    var today = startOfDay(new Date());
+    var out = {
+      day: null, weekday: null, dayOfMonth: null, month: null,
+      timeFrom: null, timeTo: null, period: null,
+      earlier: false, later: false,
+      hasDate: false, hasTime: false, has: false
+    };
+
+    /* 1. Числовая дата «15.12», «15.12.2026», «15/12». */
+    var dm = raw.match(/(\d{1,2})[.\/](\d{1,2})(?:[.\/](\d{2,4}))?/);
+    if (dm) {
+      var d1 = parseInt(dm[1], 10);
+      var d2 = parseInt(dm[2], 10);
+      if (d2 >= 1 && d2 <= 12) {
+        out.dayOfMonth = d1;
+        out.month = d2 - 1;
+        raw = raw.replace(dm[0], " ");
+      } else if (d1 >= 1 && d1 <= 23) {
+        out.timeFrom = hourToMinutes(d1, d2 < 60 ? d2 : 0);
+        raw = raw.replace(dm[0], " ");
+      }
+    }
+
+    /* 2. Месяц словом и число: «15 декабря», «декабря 15». */
+    var tokens = norm(raw).split(" ");
+    var monthIdx = null;
+    tokens.forEach(function (token) {
+      if (monthIdx === null) {
+        var found = monthFromToken(token);
+        if (found !== null) { monthIdx = found; }
+      }
+    });
+    if (monthIdx !== null && out.month === null) {
+      out.month = monthIdx;
+      var num = raw.match(/(?:^|\s)(\d{1,2})(?=\s|$)/);
+      if (num) {
+        var candidate = parseInt(num[1], 10);
+        if (candidate >= 1 && candidate <= 31) { out.dayOfMonth = candidate; }
+      }
+    }
+
+    /* 3. Относительные дни. */
+    if (low.indexOf("послезавтра") !== -1) {
+      out.day = addDays(today, 2);
+    } else if (low.indexOf("завтра") !== -1) {
+      out.day = addDays(today, 1);
+    } else if (low.indexOf("сегодня") !== -1) {
+      out.day = today;
+    }
+
+    /* 4. День недели. */
+    if (!out.day) {
+      var wd = weekdayFromText(low);
+      if (wd !== null) { out.weekday = wd; }
+    }
+
+    /* 5. Число месяца без месяца: «15-е», «15 числа», «на 15». */
+    if (out.dayOfMonth === null) {
+      var dd = raw.match(/(?:на\s+)?(\d{1,2})\s*-?\s*(?:ое|е|ого|го)(?![а-яё])/)
+        || raw.match(/(\d{1,2})\s+(?:числа|число)(?![а-яё])/)
+        || raw.match(/(?:^|\s)на\s+(\d{1,2})\b(?!\s*[:.]\d)(?!\s*(?:часа|часов|час)(?![а-яё]))(?!\s*ч(?![а-яё]))/);
+      if (dd) {
+        var dom = parseInt(dd[1], 10);
+        if (dom >= 1 && dom <= 31) { out.dayOfMonth = dom; }
+      }
+    }
+
+    /* 6. Время. */
+    var afterMatch = raw.match(/(?:после|позже|начиная\s+с)\s+(\d{1,2})(?:[:.](\d{2}))?/);
+    if (afterMatch) {
+      out.timeFrom = hourToMinutes(parseInt(afterMatch[1], 10),
+        afterMatch[2] ? parseInt(afterMatch[2], 10) : 0);
+      raw = raw.replace(afterMatch[0], " ");
+    }
+    var beforeMatch = raw.match(/(?:до|раньше)\s+(\d{1,2})(?:[:.](\d{2}))?/);
+    if (beforeMatch) {
+      out.timeTo = hourToMinutes(parseInt(beforeMatch[1], 10),
+        beforeMatch[2] ? parseInt(beforeMatch[2], 10) : 0);
+      raw = raw.replace(beforeMatch[0], " ");
+    }
+    var atMatch = raw.match(/(?:в|к|около)\s+(\d{1,2})(?:[:.](\d{2}))?\b/);
+    if (atMatch) {
+      var at = hourToMinutes(parseInt(atMatch[1], 10),
+        atMatch[2] ? parseInt(atMatch[2], 10) : 0);
+      if (out.timeFrom === null) { out.timeFrom = at; }
+      if (out.timeTo === null) { out.timeTo = at; }
+      raw = raw.replace(atMatch[0], " ");
+    }
+    var hourWord = raw.match(/(\d{1,2})\s*(?:часов|часа|час|ч)(?![а-яё])/);
+    if (hourWord && out.timeFrom === null) {
+      var hw = hourToMinutes(parseInt(hourWord[1], 10), 0);
+      out.timeFrom = hw;
+      out.timeTo = hw;
+    }
+    var colon = raw.match(/(\d{1,2})[:.](\d{2})\b/);
+    if (colon && out.timeFrom === null) {
+      var cm = parseInt(colon[1], 10) * 60 + parseInt(colon[2], 10);
+      out.timeFrom = cm;
+      out.timeTo = cm;
+    }
+
+    /* 7. Части дня. */
+    if (low.indexOf("утр") !== -1) {
+      out.period = "morning";
+    } else if (low.indexOf("вечер") !== -1) {
+      out.period = "evening";
+    } else if (low.indexOf("днем") !== -1 || low.indexOf("день") !== -1
+               || low.indexOf("обед") !== -1) {
+      out.period = "day";
+    }
+
+    /* 8. «Пораньше / попозже». */
+    if (low.indexOf("пораньше") !== -1 || low.indexOf("как можно раньше") !== -1) {
+      out.earlier = true;
+    }
+    if (low.indexOf("попозже") !== -1 || low.indexOf("как можно позже") !== -1) {
+      out.later = true;
+    }
+
+    out.hasDate = out.day !== null || out.weekday !== null || out.dayOfMonth !== null;
+    out.hasTime = out.timeFrom !== null || out.timeTo !== null
+      || out.period !== null || out.earlier || out.later;
+    out.has = out.hasDate || out.hasTime;
+    return out;
+  }
+
+  function resolveDay(when, now) {
+    if (!when) { return null; }
+    var base = startOfDay(now || new Date());
+    if (when.day) { return startOfDay(when.day); }
+    if (when.weekday !== null && when.weekday !== undefined) {
+      var diff = (when.weekday - weekdayIndex(base) + 7) % 7;
+      return addDays(base, diff);
+    }
+    if (when.dayOfMonth !== null && when.dayOfMonth !== undefined) {
+      var month = when.month !== null && when.month !== undefined
+        ? when.month : base.getMonth();
+      var year = base.getFullYear();
+      var cand = new Date(year, month, when.dayOfMonth);
+      if (cand < base) {
+        cand = when.month !== null && when.month !== undefined
+          ? new Date(year + 1, month, when.dayOfMonth)
+          : new Date(year, month + 1, when.dayOfMonth);
+      }
+      return cand;
+    }
+    return null;
+  }
+
+  function describeDay(day) {
+    return WEEKDAYS[weekdayIndex(day)] + " " + pad(day.getDate()) + "." + pad(day.getMonth() + 1);
+  }
+
+  function mergeWhen(base, extra) {
+    if (!base) { return extra; }
+    if (!extra) { return base; }
+    var out = {};
+    Object.keys(extra).forEach(function (key) { out[key] = extra[key]; });
+    if (out.day == null) { out.day = base.day; }
+    if (out.weekday == null) { out.weekday = base.weekday; }
+    if (out.dayOfMonth == null) { out.dayOfMonth = base.dayOfMonth; }
+    if (out.month == null) { out.month = base.month; }
+    if (out.timeFrom == null) { out.timeFrom = base.timeFrom; }
+    if (out.timeTo == null) { out.timeTo = base.timeTo; }
+    if (out.period == null) { out.period = base.period; }
+    out.earlier = out.earlier || base.earlier;
+    out.later = out.later || base.later;
+    out.hasDate = out.day != null || out.weekday != null || out.dayOfMonth != null;
+    out.hasTime = out.timeFrom != null || out.timeTo != null
+      || out.period != null || out.earlier || out.later;
+    out.has = out.hasDate || out.hasTime;
+    return out;
+  }
+
+  function looseWhen(when) {
+    var copy = {};
+    Object.keys(when).forEach(function (key) { copy[key] = when[key]; });
+    copy.day = null;
+    copy.weekday = null;
+    copy.dayOfMonth = null;
+    copy.month = null;
+    copy.hasDate = false;
+    return copy;
+  }
+
+  function filterStartsByTime(starts, when) {
+    if (!when || !when.hasTime) { return starts; }
+    return starts.filter(function (m) {
+      if (when.period === "morning" && m >= 12 * 60) { return false; }
+      if (when.period === "day" && (m < 12 * 60 || m >= 17 * 60)) { return false; }
+      if (when.period === "evening" && m < 17 * 60) { return false; }
+      if (when.timeFrom !== null && m < when.timeFrom) { return false; }
+      if (when.timeTo !== null && m > when.timeTo) { return false; }
+      return true;
+    });
+  }
+
+  /* Текст «вторник 08.12 в 15:00, 15:30, мастер Ольга» */
+  function describeSlots(slots, omitDate) {
+    if (!slots.length) { return ""; }
+    var groups = [];
+    slots.forEach(function (slot) {
+      var day = new Date(slot.date + "T00:00:00");
+      var caption = slot.weekday + " " + pad(day.getDate()) + "." + pad(day.getMonth() + 1);
+      for (var i = 0; i < groups.length; i += 1) {
+        if (groups[i].caption === caption) {
+          if (groups[i].times.indexOf(slot.time) === -1) { groups[i].times.push(slot.time); }
+          return;
+        }
+      }
+      groups.push({ caption: caption, times: [slot.time] });
+    });
+    var chunks = groups.map(function (group) {
+      return (omitDate ? "" : group.caption + " в ") + group.times.join(", ");
+    });
+    var whenText = chunks.length === 1 ? chunks[0]
+      : chunks.slice(0, -1).join("; ") + " или " + chunks[chunks.length - 1];
+
+    var masters = [];
+    slots.forEach(function (slot) {
+      if (masters.indexOf(slot.master) === -1) { masters.push(slot.master); }
+    });
+    var who = "";
+    if (masters.length === 1) { who = ", мастер " + masters[0]; }
+    else if (masters.length > 1) {
+      who = ", мастера " + masters.slice(0, -1).join(", ")
+        + " и " + masters[masters.length - 1];
+    }
+    return whenText + who;
   }
 
   /* ── Услуги ─────────────────────────────────────────────────── */
@@ -198,16 +483,26 @@
     return chosen.length ? chosen.slice(0, WINDOWS_PER_DAY) : starts.slice(0, 1);
   }
 
-  /** Свободные окна: то же правило, что в боте. */
-  function freeSlots(service, limit) {
+  /** Свободные окна: то же правило, что в боте, плюс учёт даты и времени. */
+  function freeSlots(service, limit, when) {
     var now = new Date();
     var earliestToday = new Date(now.getTime() + MIN_LEAD_HOURS * 3600 * 1000);
-    var result = [];
     var masters = mastersFor(service.category);
+    var target = resolveDay(when, now);
+    var days = [];
+    if (target) {
+      days.push(target);
+    } else {
+      for (var offset = 0; offset <= 20; offset += 1) {
+        days.push(addDays(startOfDay(now), offset));
+      }
+    }
 
-    for (var offset = 0; offset <= 20 && result.length < limit; offset += 1) {
-      var day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+    var result = [];
+    days.forEach(function (day) {
+      if (result.length >= limit) { return; }
       var dateKey = isoDate(day);
+      var isToday = dateKey === isoDate(now);
       var daySlots = [];
 
       masters.forEach(function (master) {
@@ -218,10 +513,12 @@
           busyFor(dateKey, master.name),
           service.duration,
           service.buffer,
-          offset === 0 ? earliestToday : null,
+          isToday ? earliestToday : null,
           day
         );
-        pickStarts(starts).forEach(function (begin) {
+        starts = filterStartsByTime(starts, when);
+        var chosen = (when && when.hasTime) ? starts : pickStarts(starts);
+        chosen.forEach(function (begin) {
           daySlots.push({
             date: dateKey,
             weekday: WEEKDAYS[weekdayIndex(day)],
@@ -235,10 +532,22 @@
       });
 
       daySlots.sort(function (a, b) {
-        return a.time === b.time ? (a.master < b.master ? -1 : 1) : (a.time < b.time ? -1 : 1);
+        if (a.time === b.time) { return a.master < b.master ? -1 : 1; }
+        if (when && when.later) { return a.time < b.time ? 1 : -1; }
+        return a.time < b.time ? -1 : 1;
       });
-      result = result.concat(daySlots.slice(0, Math.max(1, limit - result.length)));
-    }
+
+      var seenTime = {};
+      var uniqueSlots = [];
+      daySlots.forEach(function (slot) {
+        if (seenTime[slot.time]) { return; }
+        seenTime[slot.time] = true;
+        uniqueSlots.push(slot);
+      });
+
+      result = result.concat(uniqueSlots.slice(0, Math.max(1, limit - result.length)));
+    });
+
     return result;
   }
 
@@ -271,7 +580,8 @@
       chosen: null,
       candidates: [],
       events: [],
-      said: []          // слова клиента: имя и телефон берём только отсюда
+      said: [],          // слова клиента: имя и телефон берём только отсюда
+      pendingWhen: null  // дата/время, названные до уточнения услуги
     };
   }
 
@@ -288,45 +598,45 @@
       + ". Подскажите, что хотите сделать — подберу мастера и время 😊";
   }
 
-  function offer(service) {
-    var slots = freeSlots(service, 3);
+  function offer(service, when) {
+    var target = resolveDay(when, new Date());
+    var slots = freeSlots(service, 3, when);
+    event("find_slots",
+      { service: service.service, limit: 3, when: target ? describeDay(target) : null },
+      { ok: true, slots: slots.length });
+
     if (!slots.length) {
-      event("find_slots", { service: service.service }, { ok: true, slots: 0 });
-      return { slots: [], text: "На ближайшие дни свободных окон не видно: график на эти даты ещё не заполнен." };
-    }
-    event("find_slots", { service: service.service, limit: 3 }, { ok: true, slots: slots.length });
-
-    var groups = [];
-    slots.forEach(function (slot) {
-      var day = new Date(slot.date + "T00:00:00");
-      var caption = slot.weekday + " " + pad(day.getDate()) + "." + pad(day.getMonth() + 1);
-      for (var i = 0; i < groups.length; i += 1) {
-        if (groups[i].caption === caption) { groups[i].times.push(slot.time); return; }
+      if (target) {
+        var near = freeSlots(service, 3, looseWhen(when));
+        if (near.length) {
+          return {
+            slots: near,
+            text: describeDay(target) + ": свободных окон нет. Ближайшие: "
+              + describeSlots(near) + ". Что удобнее?"
+          };
+        }
+        return {
+          slots: [],
+          text: describeDay(target) + ": свободных окон нет, и в ближайшие дни "
+            + "график ещё не заполнен. Подскажите другой день."
+        };
       }
-      groups.push({ caption: caption, times: [slot.time] });
-    });
-
-    var chunks = groups.map(function (group) {
-      return group.caption + " в " + group.times.join(", ");
-    });
-    var when = chunks.length === 1 ? chunks[0]
-      : chunks.slice(0, -1).join("; ") + " или " + chunks[chunks.length - 1];
-
-    var masters = [];
-    slots.forEach(function (slot) {
-      if (masters.indexOf(slot.master) === -1) { masters.push(slot.master); }
-    });
-    var who = "";
-    if (masters.length === 1) { who = ", мастер " + masters[0]; }
-    else if (masters.length > 1) {
-      who = ", мастера " + masters.slice(0, -1).join(", ") + " и " + masters[masters.length - 1];
+      return {
+        slots: [],
+        text: "На ближайшие дни свободных окон не видно: график на эти даты ещё не заполнен."
+      };
     }
 
-    return {
-      slots: slots,
-      text: "«" + service.service + "» — от " + money(service.price)
-        + ". Есть " + when + who + ". Что удобнее?"
-    };
+    var text;
+    if (target) {
+      text = "«" + service.service + "» — от " + money(service.price)
+        + ". " + describeDay(target) + ": " + describeSlots(slots, true)
+        + ". Что удобнее?";
+    } else {
+      text = "«" + service.service + "» — от " + money(service.price)
+        + ". Есть " + describeSlots(slots) + ". Что удобнее?";
+    }
+    return { slots: slots, text: text };
   }
 
   function pickSlot(text) {
@@ -438,18 +748,29 @@
         });
       });
       if (!found.length) { found = matchServices(text); }
+      var ask = parseWhen(text);
+      if (STATE.pendingWhen && ask.has) {
+        ask = mergeWhen(STATE.pendingWhen, ask);
+      }
       if (found.length === 1) {
         STATE.service = found[0];
         STATE.candidates = [];
-        var plan = offer(found[0]);
-        if (!plan.slots.length) { return [plan.text]; }
-        STATE.slots = plan.slots;
         STATE.step = "wait_slot";
+        var useWhen = mergeWhen(STATE.pendingWhen, ask);
+        STATE.pendingWhen = null;
+        var plan = offer(found[0], useWhen);
+        STATE.slots = plan.slots;
         return [plan.text];
       }
       if (found.length > 1) {
+        if (ask.has) { STATE.pendingWhen = ask; }
         STATE.candidates = found.slice(0, 4);
         return ["Уточните, пожалуйста: "
+          + STATE.candidates.map(function (i) { return i.service; }).join(", ") + "?"];
+      }
+      if (STATE.candidates.length && ask.has) {
+        STATE.pendingWhen = ask;
+        return ["Время запомнила. Уточните услугу: "
           + STATE.candidates.map(function (i) { return i.service; }).join(", ") + "?"];
       }
       return ["Подскажите, что хотите сделать: волосы, ногти, брови и ресницы "
@@ -457,10 +778,19 @@
     }
 
     if (step === "wait_slot") {
+      var when = parseWhen(text);
+      if (when.hasDate || when.hasTime) {
+        var replan = offer(STATE.service, when);
+        STATE.slots = replan.slots;
+        return [replan.text];
+      }
       var slot = pickSlot(text);
       if (!slot) {
-        return ["Не поняла, какое время Вы выбрали. Скажите, например, «пятница» "
-          + "или «в 10:00» — и запишу."];
+        if (STATE.slots.length) {
+          return ["Не поняла, какое время. Свободно: " + describeSlots(STATE.slots)
+            + ". Скажите «первый», день недели или время — и запишу."];
+        }
+        return ["Скажите, когда удобно: день недели, число или время — подберу."];
       }
       STATE.chosen = slot;
       STATE.step = "wait_name";
